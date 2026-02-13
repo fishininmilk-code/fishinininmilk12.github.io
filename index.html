@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StyleMatch PRO</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<style>
+body {
+  margin:0;
+  font-family: Arial, sans-serif;
+  background:#0f0f0f;
+  color:white;
+  text-align:center;
+}
+header {
+  padding:20px;
+  font-size:24px;
+  letter-spacing:2px;
+}
+.card {
+  background:#1c1c1c;
+  margin:20px;
+  padding:20px;
+  border-radius:20px;
+}
+button {
+  padding:12px 20px;
+  border-radius:30px;
+  border:none;
+  margin:10px;
+  cursor:pointer;
+  font-weight:bold;
+}
+.primary {
+  background:white;
+  color:black;
+}
+input, select {
+  padding:10px;
+  border-radius:10px;
+  border:none;
+  margin:10px;
+}
+video, img {
+  width:90%;
+  max-width:400px;
+  border-radius:20px;
+}
+hr {
+  opacity:0.3;
+}
+</style>
+</head>
+
+<body>
+
+<header>STYLEMATCH PRO ✨</header>
+
+<!-- LOGIN -->
+<div id="login" class="card">
+  <input type="text" id="username" placeholder="Enter your name">
+  <br>
+  <button id="loginBtn" class="primary">Start</button>
+</div>
+
+<!-- MAIN APP -->
+<div id="app" style="display:none;">
+
+  <!-- Upload -->
+  <div class="card">
+    <h3>Upload a Full Body Photo</h3>
+    <input type="file" id="imageUpload" accept="image/*">
+    <br>
+    <img id="preview" style="display:none;">
+  </div>
+
+  <!-- Camera -->
+  <div class="card">
+    <h3>OR Use Camera</h3>
+    <video id="video" autoplay playsinline></video>
+    <br>
+    <button id="analyzeBtn" class="primary">Analyze Me</button>
+  </div>
+
+  <!-- Budget -->
+  <div class="card">
+    <h3>Select Your Budget</h3>
+    <select id="budget">
+      <option value="low">Low Budget (Under RM100)</option>
+      <option value="mid">Mid Range (RM100–RM300)</option>
+      <option value="high">Premium (RM300+)</option>
+    </select>
+  </div>
+
+  <div id="result" class="card" style="display:none;"></div>
+</div>
+
+<script>
+let pose, camera, latestResults;
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("loginBtn").addEventListener("click", start);
+  document.getElementById("analyzeBtn").addEventListener("click", analyze);
+
+  const upload = document.getElementById("imageUpload");
+  const preview = document.getElementById("preview");
+
+  upload.addEventListener("change", function() {
+    const file = this.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        preview.src = e.target.result;
+        preview.style.display = "block";
+      }
+      reader.readAsDataURL(file);
+    }
+  });
+});
+
+function start() {
+  const name = document.getElementById("username").value.trim();
+  if (!name) { alert("Enter your name!"); return; }
+
+  localStorage.setItem("user", name);
+  document.getElementById("login").style.display = "none";
+  document.getElementById("app").style.display = "block";
+
+  initCamera();
+}
+
+function initCamera() {
+  const videoElement = document.getElementById("video");
+
+  pose = new Pose({
+    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+  });
+
+  pose.setOptions({
+    modelComplexity: 1,
+    smoothLandmarks: true,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+
+  pose.onResults(results => {
+    latestResults = results;
+  });
+
+  camera = new Camera(videoElement, {
+    onFrame: async () => await pose.send({ image: videoElement }),
+    width: 640,
+    height: 480
+  });
+
+  camera.start();
+}
+
+function analyze() {
+  if (!latestResults || !latestResults.poseLandmarks) {
+    alert("Stand fully in frame, arms slightly away!");
+    return;
+  }
+
+  const lm = latestResults.poseLandmarks;
+
+  const shoulder = Math.abs(lm[11].x - lm[12].x);
+  const hips = Math.abs(lm[23].x - lm[24].x);
+
+  const waistLeftX = (lm[11].x + lm[23].x) / 2;
+  const waistRightX = (lm[12].x + lm[24].x) / 2;
+  const waist = Math.abs(waistLeftX - waistRightX);
+
+  const shoulderHipRatio = shoulder / hips;
+  const waistShoulderRatio = waist / shoulder;
+  const waistHipRatio = waist / hips;
+
+  let shape;
+  let confidence = 0;
+
+  if (
+    shoulderHipRatio > 0.9 && shoulderHipRatio < 1.1 &&
+    waistShoulderRatio < 0.75 &&
+    waistHipRatio < 0.75
+  ) {
+    shape = "Hourglass";
+    confidence = 90;
+  }
+  else if (
+    shoulderHipRatio > 0.9 && shoulderHipRatio < 1.1 &&
+    waistShoulderRatio >= 0.75
+  ) {
+    shape = "Rectangle";
+    confidence = 80;
+  }
+  else if (shoulderHipRatio >= 1.1) {
+    shape = "Inverted Triangle";
+    confidence = 85;
+  }
+  else if (shoulderHipRatio <= 0.9) {
+    shape = "Pear";
+    confidence = 85;
+  }
+  else if (waistShoulderRatio >= 0.85) {
+    shape = "Apple";
+    confidence = 75;
+  }
+  else {
+    shape = "Undetermined";
+    confidence = 50;
+  }
+
+  showResult(shape, confidence, shoulder, waist, hips);
+}
+
+function showResult(shape, confidence, shoulder, waist, hips) {
+  const result = document.getElementById("result");
+  const budget = document.getElementById("budget").value;
+
+  const links = {
+    Hourglass: { low:"https://shopee.com.my", mid:"https://www.zalora.com.my", high:"https://www.farfetch.com" },
+    Rectangle: { low:"https://shopee.com.my", mid:"https://www.zalora.com.my", high:"https://www.asos.com" },
+    "Inverted Triangle": { low:"https://shopee.com.my", mid:"https://www.zalora.com.my", high:"https://www.net-a-porter.com" },
+    Pear: { low:"https://shopee.com.my", mid:"https://www.zalora.com.my", high:"https://www.asos.com" },
+    Apple: { low:"https://shopee.com.my", mid:"https://www.zalora.com.my", high:"https://www.farfetch.com" }
+  };
+
+  result.innerHTML = `
+    <h2>${localStorage.getItem("user")}'s Results</h2>
+    <p><strong>Detected Shape:</strong> ${shape}</p>
+    <p><strong>Confidence:</strong> ${confidence}%</p>
+    <hr>
+    <p><strong>Measurements (ratio-based)</strong></p>
+    <p>Shoulder: ${shoulder.toFixed(3)}</p>
+    <p>Waist: ${waist.toFixed(3)}</p>
+    <p>Hips: ${hips.toFixed(3)}</p>
+    <hr>
+    <a href="${links[shape][budget]}" target="_blank">
+      <button class="primary">Shop Recommended Styles</button>
+    </a>
+  `;
+
+  result.style.display = "block";
+}
+</script>
+
+</body>
+</html>
